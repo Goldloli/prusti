@@ -1,6 +1,3 @@
-//@ known-failure
-// ignore-test
-
 use prusti_contracts::*;
 
 fn main() {

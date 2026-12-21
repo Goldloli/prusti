@@ -250,12 +250,33 @@ impl<'tcx> VirCtxt<'tcx> {
         //   (e.g. a sequence index), which leaves the expression that actually
         //   failed in the `reason` rather than in the `offending` position.
         //   See https://github.com/viperproject/silver/issues/928
+        // Viper reports an insufficient-permission failure for a node whose
+        // contract only the encoder knows about, e.g. a call to a closure: the
+        // handler is registered for the anticipated reason
+        // (`call.precondition:assertion.false`), but the failure carries a
+        // different one (`call.precondition:insufficient.permission`). Fall
+        // back to a handler of the same label so the encoding problem is
+        // reported at the anticipated message instead of as "no handler found
+        // for error kind". Other reasons are left alone: several of them are
+        // registered explicitly under one label (e.g. `call.failed:seq.index.*`),
+        // and matching them by label would report the wrong one.
+        const UNEXPECTED_PERMISSION_REASON: &str = ":insufficient.permission";
+        let label = error_kind
+            .strip_suffix(UNEXPECTED_PERMISSION_REASON)
+            .unwrap_or(error_kind);
+        let falls_back_to_label = label != error_kind;
         for pos_id in [Some(offending_pos_id), reason_pos_id] {
             let mut span_opt = pos_id.and_then(|id| manager.all.get(id));
             while let Some(span) = span_opt {
                 let mut handler_opt = manager.handlers.get(&span.id);
                 while let Some(handler) = handler_opt {
-                    if handler.error_kind == error_kind {
+                    let matches_kind = handler.error_kind == error_kind
+                        || (falls_back_to_label
+                            && handler
+                                .error_kind
+                                .strip_prefix(label)
+                                .is_some_and(|rest| rest.starts_with(':')));
+                    if matches_kind {
                         if let Some(errors) = (handler.handler)(reason_span_opt) {
                             if manager
                                 .error_taints
